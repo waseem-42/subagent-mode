@@ -1,6 +1,6 @@
 {
   "name": "subagent-mode",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "A Subagent button: classes each task by cost, does trivial work directly, and delegates the rest to subagents with the model and effort each needs, to save tokens.",
   "author": {
     "name": "waseem-42"

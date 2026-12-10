@@ -137,3 +137,34 @@ test('on: the per-request limit refuses extra subagents', async ($, on) => {
   expect(seen.length).toBe(4)
   expect(results[4]?.deny).toContain('limit')
 })
+
+test('each request reports what it did: done directly, or which subagents ran', async ($, on) => {
+  const texts: string[] = []
+  on('tool.call', () => ({ result: {} }))
+  on('turn.start', (_: unknown, e: any) => e)
+  on('turn.complete', () => ({ text: '' }) as any)
+  on('command.run', () => ({ text: '' }))
+  await start($, on)
+  await $.command.run({ command: 'subagent', args: 'on' } as any)
+  const status = async () => {
+    const r: any = await $.command.run({ command: 'subagent', args: 'status' } as any)
+    texts.push(r.text)
+    return r.text as string
+  }
+  const done = { answer: '', durationMs: 1, isAborted: false, reason: 'answer' } as const
+
+  // A trivial request: Claude never calls Agent.
+  await $.turn.start({ text: 'fix the typo', turnId: 't1' })
+  await $.turn.complete({ ...done, turnId: 't1' } as any)
+  expect(await status()).toContain('done directly, no subagent')
+
+  // A real request: one light subagent, one refused.
+  await $.turn.start({ text: 'search all configs', turnId: 't2' })
+  await $.tool.call({ tool: 'Agent', description: '[light] Search every config', prompt: 'x' })
+  await $.tool.call({ tool: 'Agent', description: '[trivial] Fix typo', prompt: 'x' })
+  await $.turn.complete({ ...done, turnId: 't2' } as any)
+  const t = await status()
+  expect(t).toContain('1 subagent(s): light→haiku')
+  expect(t).toContain('1 refused as not worth it')
+  expect(t).toContain('v0.2.1')
+})

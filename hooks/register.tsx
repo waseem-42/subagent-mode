@@ -11,8 +11,15 @@ const spawned = atom({ plugin: 'subagent-mode', key: 'spawned' } as const, [], {
 // Agent calls the mod refused as not worth the cost (the work stayed local).
 const skipped = atom({ plugin: 'subagent-mode', key: 'skipped' } as const, 0)
 
-// Subagents started for the current user request (reset at each typed prompt).
+// What happened on the last request, shown on the band and the status line.
+const last = atom({ plugin: 'subagent-mode', key: 'last' } as const, '')
+
+// Subagents started / refused for the current user request (reset at each typed prompt).
 let thisRequest = 0
+let refusedThisRequest = 0
+let usedThisRequest: string[] = []
+
+const VERSION = '0.2.1'
 
 type Model = 'sonnet' | 'opus' | 'haiku' | 'fable'
 type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
@@ -21,16 +28,44 @@ const EFFORTS: readonly string[] = ['low', 'medium', 'high', 'xhigh', 'max']
 
 async function setOn($: EngineInterface, value: boolean) {
   await update($, isOn, () => value)
-  $.ui.status(value ? 'Subagent mode on' : undefined)
+  $.ui.status(value ? 'Subagent mode on: waiting for your next request' : undefined)
 }
+
+/** Records what the current request did and shows it. */
+async function report($: EngineInterface, text: string) {
+  await update($, last, () => text)
+  if (await read($, isOn)) $.ui.status(`Subagent mode on · ${text}`)
+}
+
+function summary(): string {
+  const used = usedThisRequest.length
+    ? `${usedThisRequest.length} subagent(s): ${usedThisRequest.join(', ')}`
+    : ''
+  const refused = refusedThisRequest ? `${refusedThisRequest} refused as not worth it` : ''
+  return `last request: ${[used, refused].filter(Boolean).join('; ')}`
+}
+
 
 export const register: Register = (on, options) => {
   const settings = settingsFrom((options ?? {}) as Record<string, unknown>)
 
   // A new typed prompt on the main loop starts a new request: a fresh budget.
   on('turn.start', ($, e, next) => {
-    if (!e.agentId && e.text !== '') thisRequest = 0
+    if (!e.agentId && e.text !== '') {
+      thisRequest = 0
+      refusedThisRequest = 0
+      usedThisRequest = []
+    }
     return next(e)
+  })
+
+  // When a request ends on the main loop with no subagent, say so: done directly.
+  on('turn.complete', async ($, e, next) => {
+    const result = await next(e)
+    if (!e.agentId && (await read($, isOn)) && thisRequest === 0 && refusedThisRequest === 0) {
+      await report($, 'last request: done directly, no subagent (saved)')
+    }
+    return result
   })
 
   on('session.start', async ($, e, next) => {
@@ -57,7 +92,7 @@ export const register: Register = (on, options) => {
         ? `portable plan: light=${settings.portable.light}, standard=${settings.portable.standard}, heavy=${settings.portable.heavy}`
         : `light=${r.light.model}/${r.light.effort}, standard=${r.standard.model}/${r.standard.effort}, heavy=${r.heavy.model}/${r.heavy.effort}`
     return {
-      text: `Subagent mode is ${on_ ? 'ON' : 'OFF'} (${routes}). ${list.length} subagent(s) routed, ${kept} kept local as not worth a subagent this session. Limit per request: ${settings.maxSubagentsPerTurn || 'none'}; trivial guard ${settings.trivialGuard ? 'on' : 'off'}.`,
+      text: `Subagent mode v${VERSION} is ${on_ ? 'ON' : 'OFF'} (${routes}). ${(await read($, last)) || 'No request handled yet.'} ${list.length} subagent(s) routed, ${kept} kept local as not worth a subagent this session. Limit per request: ${settings.maxSubagentsPerTurn || 'none'}; trivial guard ${settings.trivialGuard ? 'on' : 'off'}.`,
     }
   })
 
@@ -84,16 +119,25 @@ export const register: Register = (on, options) => {
     // 1. Not worth a subagent: tagged trivial, or plainly tiny work.
     if (settings.trivialGuard && (trivial || (!tagged && isTrivial(e.description, e.prompt)))) {
       await update($, skipped, n => n + 1)
+      refusedThisRequest += 1
+      await report($, summary())
       return { deny: denyTrivial(what) }
     }
     // 2. Over this request's budget.
     if (settings.maxSubagentsPerTurn > 0 && thisRequest >= settings.maxSubagentsPerTurn) {
       await update($, skipped, n => n + 1)
+      refusedThisRequest += 1
+      await report($, summary())
       return { deny: denyBudget(settings.maxSubagentsPerTurn) }
     }
     thisRequest += 1
 
-    if (!tagged && e.model) return next(e) // Claude chose a model on purpose
+    if (!tagged && e.model) {
+      // Claude chose a model on purpose
+      usedThisRequest.push(e.model)
+      await report($, summary())
+      return next(e)
+    }
     const tier = tagged ?? guessTier(`${e.description}\n${e.prompt.slice(0, 600)}`)
     const route = settings.routes[tier]
     const model = MODELS.includes(route.model) ? (route.model as Model) : undefined
@@ -106,6 +150,8 @@ export const register: Register = (on, options) => {
       description: what,
     }
     await update($, spawned, list => [...list, spawn].slice(-50))
+    usedThisRequest.push(`${tier}→${spawn.model}`)
+    await report($, summary())
 
     const { model: _m, effort: _e, ...base } = e
     return next({
@@ -123,6 +169,7 @@ export const register: Register = (on, options) => {
     const active = await read($, isOn)
     const list = await read($, spawned)
     const kept = await read($, skipped)
+    const lastText = await read($, last)
     const counts = { light: 0, standard: 0, heavy: 0 }
     for (const s of list) counts[s.tier] += 1
 
@@ -135,11 +182,11 @@ export const register: Register = (on, options) => {
         />
         <Text dimColor>
           {active
-            ? list.length
-              ? ` ${list.length} routed: ${counts.light} light, ${counts.standard} standard, ${counts.heavy} heavy${kept ? `, ${kept} kept local` : ''}`
-              : settings.target === 'portable'
-                ? ' plans become paste-ready prompts for any AI'
-                : ' your next plan is split into subagents'
+            ? settings.target === 'portable'
+              ? ' plans become paste-ready prompts for any AI'
+              : lastText || list.length || kept
+                ? ` ${lastText || 'session'} · session: ${list.length} routed (${counts.light} light, ${counts.standard} standard, ${counts.heavy} heavy), ${kept} kept local`
+                : ' trivial work stays local; bigger work goes to cheaper subagents'
             : ''}
         </Text>
       </Box>
