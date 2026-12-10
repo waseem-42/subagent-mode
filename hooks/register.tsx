@@ -2,12 +2,17 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Spawn } from '../types'
-import { brief, guessTier, readTag, settingsFrom } from './router'
+import { brief, denyBudget, denyTrivial, guessTier, isTrivial, readTag, settingsFrom } from './router'
 
 const isOn = atom({ plugin: 'subagent-mode', key: 'isOn' } as const, false)
 const spawned = atom({ plugin: 'subagent-mode', key: 'spawned' } as const, [], {
   shape: 'spawned-1',
 })
+// Agent calls the mod refused as not worth the cost (the work stayed local).
+const skipped = atom({ plugin: 'subagent-mode', key: 'skipped' } as const, 0)
+
+// Subagents started for the current user request (reset at each typed prompt).
+let thisRequest = 0
 
 type Model = 'sonnet' | 'opus' | 'haiku' | 'fable'
 type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
@@ -21,6 +26,12 @@ async function setOn($: EngineInterface, value: boolean) {
 
 export const register: Register = (on, options) => {
   const settings = settingsFrom((options ?? {}) as Record<string, unknown>)
+
+  // A new typed prompt on the main loop starts a new request: a fresh budget.
+  on('turn.start', ($, e, next) => {
+    if (!e.agentId && e.text !== '') thisRequest = 0
+    return next(e)
+  })
 
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -39,13 +50,14 @@ export const register: Register = (on, options) => {
     }
     const on_ = await read($, isOn)
     const list = await read($, spawned)
+    const kept = await read($, skipped)
     const r = settings.routes
     const routes =
       settings.target === 'portable'
         ? `portable plan: light=${settings.portable.light}, standard=${settings.portable.standard}, heavy=${settings.portable.heavy}`
         : `light=${r.light.model}/${r.light.effort}, standard=${r.standard.model}/${r.standard.effort}, heavy=${r.heavy.model}/${r.heavy.effort}`
     return {
-      text: `Subagent mode is ${on_ ? 'ON' : 'OFF'} (${routes}). ${list.length} subagent(s) routed this session.`,
+      text: `Subagent mode is ${on_ ? 'ON' : 'OFF'} (${routes}). ${list.length} subagent(s) routed, ${kept} kept local as not worth a subagent this session. Limit per request: ${settings.maxSubagentsPerTurn || 'none'}; trivial guard ${settings.trivialGuard ? 'on' : 'off'}.`,
     }
   })
 
@@ -66,7 +78,21 @@ export const register: Register = (on, options) => {
     if (!(await read($, isOn)) || e.subagent_type === 'fork' || settings.target === 'portable') {
       return next(e)
     }
-    const { tier: tagged, rest } = readTag(e.description)
+    const { tier: tagged, trivial, rest } = readTag(e.description)
+    const what = rest || e.description
+
+    // 1. Not worth a subagent: tagged trivial, or plainly tiny work.
+    if (settings.trivialGuard && (trivial || (!tagged && isTrivial(e.description, e.prompt)))) {
+      await update($, skipped, n => n + 1)
+      return { deny: denyTrivial(what) }
+    }
+    // 2. Over this request's budget.
+    if (settings.maxSubagentsPerTurn > 0 && thisRequest >= settings.maxSubagentsPerTurn) {
+      await update($, skipped, n => n + 1)
+      return { deny: denyBudget(settings.maxSubagentsPerTurn) }
+    }
+    thisRequest += 1
+
     if (!tagged && e.model) return next(e) // Claude chose a model on purpose
     const tier = tagged ?? guessTier(`${e.description}\n${e.prompt.slice(0, 600)}`)
     const route = settings.routes[tier]
@@ -77,7 +103,7 @@ export const register: Register = (on, options) => {
       tier,
       model: model ?? 'inherit',
       effort: effort ?? 'default',
-      description: rest || e.description,
+      description: what,
     }
     await update($, spawned, list => [...list, spawn].slice(-50))
 
@@ -96,6 +122,7 @@ export const register: Register = (on, options) => {
     const { Box, Button, Text } = $.ui.resolve(e)
     const active = await read($, isOn)
     const list = await read($, spawned)
+    const kept = await read($, skipped)
     const counts = { light: 0, standard: 0, heavy: 0 }
     for (const s of list) counts[s.tier] += 1
 
@@ -109,7 +136,7 @@ export const register: Register = (on, options) => {
         <Text dimColor>
           {active
             ? list.length
-              ? ` ${list.length} routed: ${counts.light} light, ${counts.standard} standard, ${counts.heavy} heavy`
+              ? ` ${list.length} routed: ${counts.light} light, ${counts.standard} standard, ${counts.heavy} heavy${kept ? `, ${kept} kept local` : ''}`
               : settings.target === 'portable'
                 ? ' plans become paste-ready prompts for any AI'
                 : ' your next plan is split into subagents'

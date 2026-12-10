@@ -28,10 +28,27 @@ For development: `claude --plugin-dir <this folder>`, `claude plugin validate <t
 ## Use it
 
 - Press **Subagent** above the prompt (or type `/subagent`, `/subagent on`, `/subagent off`). The button reads
-  `Subagent: ON` while the mode is on, and counts how many subagents were routed to each tier.
+  `Subagent: ON` while the mode is on, and counts how many subagents were routed to each tier, and how many were kept local as not worth a subagent.
 - Give Claude a plan or a multi-step task. Claude shows the split as a short table (task, tier, model/effort), runs the
   subagents (independent ones in parallel), checks their reports and sums up.
 - Turn it off and Claude works as usual. While it is off the mod adds nothing to the prompt.
+
+## When it delegates (cost first)
+
+Before acting, Claude classes each request. The table lives in `CLASSES` in `hooks/router.ts`: edit it to change the policy.
+
+| Class | When | Action |
+| --- | --- | --- |
+| trivial | about 3 tool calls or fewer: an answer, one or two small edits, one or two named files | no subagent: done directly |
+| simple | one job that is mostly reading: a wide search, many files, a long summary | one `[light]` subagent |
+| multi | two or more independent, substantial parts | several subagents, one per part, in parallel |
+
+The mod also enforces two limits on Agent calls:
+
+- **Trivial guard:** a call tagged `[trivial]`/`[none]`, or a short prompt for plainly tiny work (a typo, a one-line change, one file), is refused, and Claude does the work itself.
+- **Per-request limit:** after `maxSubagentsPerTurn` subagents in one request, further calls are refused. The limit resets at each prompt you type.
+
+Refused calls are counted as "kept local" on the button and in `/subagent status`.
 
 ## How the routing works
 
@@ -78,3 +95,5 @@ prompts each stand alone, ready to paste into any AI or feed to your own script.
 | `heavyModel` / `heavyEffort` | `opus` / `high` |
 | `portableModels` | `light=claude-haiku-5-5; standard=claude-sonnet-5-5; heavy=claude-opus-5-5` |
 | `maxReportWords` | `200` (how long each subagent's report may be) |
+| `maxSubagentsPerTurn` | `4` (`0` = no limit) |
+| `trivialGuard` | `on` (or `off`) |

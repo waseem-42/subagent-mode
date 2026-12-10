@@ -5,6 +5,6 @@ export type Spawn = { tier: Tier; model: string; effort: string; description: st
 
 declare module 'claude-code' {
   interface PluginState {
-    'subagent-mode': { isOn: boolean; spawned: Shaped<Spawn[]> }
+    'subagent-mode': { isOn: boolean; spawned: Shaped<Spawn[]>; skipped: number }
   }
 }

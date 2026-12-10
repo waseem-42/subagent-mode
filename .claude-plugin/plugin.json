@@ -1,7 +1,7 @@
 {
   "name": "subagent-mode",
-  "version": "0.1.0",
-  "description": "A Subagent button: splits your plan into subagents and gives each the model and effort its task needs, to save tokens.",
+  "version": "0.2.0",
+  "description": "A Subagent button: classes each task by cost, does trivial work directly, and delegates the rest to subagents with the model and effort each needs, to save tokens.",
   "author": {
     "name": "waseem-42"
   },
@@ -110,6 +110,22 @@
       "title": "Max words in each subagent's report",
       "description": "Short reports keep the main conversation small.",
       "default": 200
+    },
+    "maxSubagentsPerTurn": {
+      "type": "number",
+      "title": "Max subagents per request",
+      "description": "Extra Agent calls in one request are refused and the work stays with the main model. 0 = no limit.",
+      "default": 4
+    },
+    "trivialGuard": {
+      "type": "string",
+      "title": "Refuse subagents for trivial work",
+      "description": "on: Agent calls for plainly tiny work (a typo, one-line change, one file) are refused and done directly.",
+      "default": "on",
+      "options": [
+        "on",
+        "off"
+      ]
     }
   }
 }
