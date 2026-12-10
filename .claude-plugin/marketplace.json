@@ -1,0 +1,5 @@
+{
+  "name": "subagent-mode",
+  "owner": { "name": "waseem-42" },
+  "plugins": [{ "name": "subagent-mode", "source": "./" }]
+}

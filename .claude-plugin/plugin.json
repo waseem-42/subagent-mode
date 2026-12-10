@@ -1,0 +1,115 @@
+{
+  "name": "subagent-mode",
+  "version": "0.1.0",
+  "description": "A Subagent button: splits your plan into subagents and gives each the model and effort its task needs, to save tokens.",
+  "author": {
+    "name": "waseem-42"
+  },
+  "types": "./types/index.d.ts",
+  "license": "MIT",
+  "userConfig": {
+    "target": {
+      "type": "string",
+      "title": "Where the subagents run",
+      "description": "claude-code: Claude spawns the subagents itself. portable: Claude writes a plan of self-contained task prompts you can paste into any AI.",
+      "default": "claude-code",
+      "options": [
+        "claude-code",
+        "portable"
+      ]
+    },
+    "lightModel": {
+      "type": "string",
+      "title": "Light tasks: model",
+      "description": "Lookups, searches, summaries, mechanical edits. inherit = same model as the main session.",
+      "default": "haiku",
+      "options": [
+        "haiku",
+        "sonnet",
+        "opus",
+        "fable",
+        "inherit"
+      ]
+    },
+    "lightEffort": {
+      "type": "string",
+      "title": "Light tasks: effort",
+      "description": "default = the model's usual effort.",
+      "default": "low",
+      "options": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "default"
+      ]
+    },
+    "standardModel": {
+      "type": "string",
+      "title": "Standard tasks: model",
+      "description": "Ordinary implementation, tests, bug fixes in known code.",
+      "default": "sonnet",
+      "options": [
+        "haiku",
+        "sonnet",
+        "opus",
+        "fable",
+        "inherit"
+      ]
+    },
+    "standardEffort": {
+      "type": "string",
+      "title": "Standard tasks: effort",
+      "description": "default = the model's usual effort.",
+      "default": "medium",
+      "options": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "default"
+      ]
+    },
+    "heavyModel": {
+      "type": "string",
+      "title": "Heavy tasks: model",
+      "description": "Architecture, hard debugging, security, tricky algorithms, reviews.",
+      "default": "opus",
+      "options": [
+        "haiku",
+        "sonnet",
+        "opus",
+        "fable",
+        "inherit"
+      ]
+    },
+    "heavyEffort": {
+      "type": "string",
+      "title": "Heavy tasks: effort",
+      "description": "default = the model's usual effort.",
+      "default": "high",
+      "options": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "default"
+      ]
+    },
+    "portableModels": {
+      "type": "string",
+      "title": "Portable mode: model per tier",
+      "description": "Any provider's model names, as light=...; standard=...; heavy=... (used only when target is portable).",
+      "default": "light=claude-haiku-5-5; standard=claude-sonnet-5-5; heavy=claude-opus-5-5"
+    },
+    "maxReportWords": {
+      "type": "number",
+      "title": "Max words in each subagent's report",
+      "description": "Short reports keep the main conversation small.",
+      "default": 200
+    }
+  }
+}
