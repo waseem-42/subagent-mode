@@ -1,6 +1,6 @@
 {
   "name": "subagent-mode",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "A Subagent button: classes each task by cost, does trivial work directly, and delegates the rest to subagents with the model and effort each needs, to save tokens.",
   "author": {
     "name": "waseem-42"
@@ -125,6 +125,16 @@
       "options": [
         "on",
         "off"
+      ]
+    },
+    "startOn": {
+      "type": "string",
+      "title": "Start each session with Subagent mode on",
+      "description": "off: press the button each session. on: every new session starts with the mode on.",
+      "default": "off",
+      "options": [
+        "off",
+        "on"
       ]
     }
   }

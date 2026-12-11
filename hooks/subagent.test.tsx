@@ -166,5 +166,59 @@ test('each request reports what it did: done directly, or which subagents ran', 
   const t = await status()
   expect(t).toContain('1 subagent(s): light→haiku')
   expect(t).toContain('1 refused as not worth it')
-  expect(t).toContain('v0.2.1')
+  expect(t).toContain('v0.3.0')
+})
+
+test('tier guessing matches whole words only', async () => {
+  expect(guessTier('Update the designated config')).toBe('standard')
+  expect(guessTier('Ready the release notes')).toBe('standard')
+  expect(guessTier('Read the README and summarise it')).toBe('light')
+  expect(guessTier('Design the cache layer')).toBe('heavy')
+  expect(guessTier('Review the PR')).toBe('heavy')
+})
+
+test('on: web-fetch and other special agents are never refused or rerouted', async ($, on) => {
+  const seen: any[] = []
+  on('tool.call', (_, e) => {
+    seen.push(e)
+    return { result: {} }
+  })
+  on('command.run', () => ({ text: '' }))
+  await start($, on)
+  await $.command.run({ command: 'subagent', args: 'on' } as any)
+  const r = await $.tool.call({ tool: 'Agent', subagent_type: 'web-fetch', description: 'Read the page', prompt: 'What does the file say? https://example.com' } as any)
+  expect(r.deny).toBeUndefined()
+  expect(seen.length).toBe(1)
+  expect(seen[0].model).toBeUndefined()
+})
+
+test('on: a model Claude chose itself is kept and counted', async ($, on) => {
+  on('tool.call', () => ({ result: {} }))
+  on('command.run', () => ({ text: '' }))
+  await start($, on)
+  await $.command.run({ command: 'subagent', args: 'on' } as any)
+  await $.tool.call({ tool: 'Agent', description: 'Implement the parser', prompt: 'x', model: 'opus' } as any)
+  const r: any = await $.command.run({ command: 'subagent', args: 'status' } as any)
+  expect(r.text).toContain('1 subagent(s) routed')
+  expect(r.text).toContain('standard→opus')
+})
+
+test('startOn: a new session starts with the mode on', { options: { startOn: 'on' } }, async ($, on) => {
+  const seen: any[] = []
+  on('tool.call', (_, e) => {
+    seen.push(e)
+    return { result: {} }
+  })
+  await start($, on)
+  await $.tool.call({ tool: 'Agent', description: '[light] Find loaders', prompt: 'x' })
+  expect(seen[0].model).toBe('haiku')
+})
+
+test('an unknown /subagent option is explained, not toggled', async ($, on) => {
+  on('command.run', () => ({ text: '' }))
+  await start($, on)
+  const r: any = await $.command.run({ command: 'subagent', args: 'onn' } as any)
+  expect(r.text).toContain('Unknown option')
+  const s: any = await $.command.run({ command: 'subagent', args: 'status' } as any)
+  expect(s.text).toContain('is OFF')
 })

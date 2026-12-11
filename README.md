@@ -31,6 +31,7 @@ For development: `claude --plugin-dir <this folder>`, `claude plugin validate <t
   `Subagent: ON` while the mode is on, and counts how many subagents were routed to each tier, and how many were kept local as not worth a subagent.
 - Give Claude a plan or a multi-step task. Claude shows the split as a short table (task, tier, model/effort), runs the
   subagents (independent ones in parallel), checks their reports and sums up.
+- Set `startOn` to `on` to have every new session start with the mode on.
 - Turn it off and Claude works as usual. While it is off the mod adds nothing to the prompt.
 
 ## When it delegates (cost first)
@@ -50,6 +51,10 @@ The mod also enforces two limits on Agent calls:
 
 Refused calls are counted as "kept local" on the button and in `/subagent status`.
 
+Some agent types are never refused or rerouted: `fork`, `web-fetch` (it reads web pages when the session has no
+WebFetch tool), `claude-code-guide` and `statusline-setup`. If the mod's routing ever fails, the Agent call goes
+through unchanged, so the mod never blocks work by accident.
+
 ## How the routing works
 
 | Tier | For | Default |
@@ -62,7 +67,8 @@ Refused calls are counted as "kept local" on the button and in `/subagent status
    and the rules for small briefs and short reports.
 2. Claude tags each subagent's description, like `[light] Find the config loaders`.
 3. The mod catches every Agent call, reads the tag, and sets `model` and `effort` from **your settings**, so your
-   settings always win. An untagged call with no model gets a tier guessed from its words. Forks are left alone.
+   settings always win. An untagged call with no model gets a tier guessed from its words (whole words only). An untagged call where
+   Claude picked a model keeps that model and is still counted.
 
 ## Change the models
 
@@ -97,3 +103,4 @@ prompts each stand alone, ready to paste into any AI or feed to your own script.
 | `maxReportWords` | `200` (how long each subagent's report may be) |
 | `maxSubagentsPerTurn` | `4` (`0` = no limit) |
 | `trivialGuard` | `on` (or `off`) |
+| `startOn` | `off` (or `on`: new sessions start with the mode on) |

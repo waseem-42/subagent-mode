@@ -1,10 +1,13 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Spawn } from '../types'
-import { brief, denyBudget, denyTrivial, guessTier, isTrivial, readTag, settingsFrom } from './router'
+import type { Spawn, Tier } from '../types'
+import { brief, denyBudget, denyTrivial, guessTier, isPassThrough, isTrivial, readTag, settingsFrom } from './router'
 
 const isOn = atom({ plugin: 'subagent-mode', key: 'isOn' } as const, false)
+// Set once per session, at its first start: the `startOn` setting applies then
+// and never again, so a reload keeps whatever the person last chose.
+const isStarted = atom({ plugin: 'subagent-mode', key: 'isStarted' } as const, false)
 const spawned = atom({ plugin: 'subagent-mode', key: 'spawned' } as const, [], {
   shape: 'spawned-1',
 })
@@ -19,7 +22,7 @@ let thisRequest = 0
 let refusedThisRequest = 0
 let usedThisRequest: string[] = []
 
-const VERSION = '0.2.1'
+const VERSION = '0.3.0'
 
 type Model = 'sonnet' | 'opus' | 'haiku' | 'fable'
 type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
@@ -45,6 +48,11 @@ function summary(): string {
   return `last request: ${[used, refused].filter(Boolean).join('; ')}`
 }
 
+async function record($: EngineInterface, spawn: Spawn) {
+  await update($, spawned, list => [...list, spawn].slice(-50))
+  usedThisRequest.push(`${spawn.tier}→${spawn.model}`)
+  await report($, summary())
+}
 
 export const register: Register = (on, options) => {
   const settings = settingsFrom((options ?? {}) as Record<string, unknown>)
@@ -73,6 +81,11 @@ export const register: Register = (on, options) => {
       name: 'subagent',
       description: 'Subagent mode: /subagent on | off | status',
     })
+    if (!(await read($, isStarted))) {
+      await update($, isStarted, () => true)
+      if (settings.startOn) await update($, isOn, () => true)
+    }
+    if (await read($, isOn)) $.ui.status('Subagent mode on: waiting for your next request')
     return next(e)
   })
 
@@ -82,6 +95,8 @@ export const register: Register = (on, options) => {
       await setOn($, arg === 'on')
     } else if (arg === '') {
       await setOn($, !(await read($, isOn)))
+    } else if (arg !== 'status') {
+      return { text: `Unknown option "${arg}". Use /subagent on, /subagent off or /subagent status.` }
     }
     const on_ = await read($, isOn)
     const list = await read($, spawned)
@@ -108,58 +123,70 @@ export const register: Register = (on, options) => {
     }
   })
 
-  // While on, every subagent gets the model and effort of its tier.
+  // While on, every subagent gets the model and effort of its tier. If the
+  // routing itself fails, the call goes through unchanged: the mod never
+  // blocks work by accident.
   on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
-    if (!(await read($, isOn)) || e.subagent_type === 'fork' || settings.target === 'portable') {
+    const decide = async (): Promise<{ deny: string } | { input: typeof e }> => {
+      // Forks and special agent types (web-fetch, …) are never refused or rerouted.
+      if (!(await read($, isOn)) || isPassThrough(e.subagent_type) || settings.target === 'portable') {
+        return { input: e }
+      }
+      const { tier: tagged, trivial, rest } = readTag(e.description)
+      const what = rest || e.description
+
+      // 1. Not worth a subagent: tagged trivial, or plainly tiny work.
+      if (settings.trivialGuard && (trivial || (!tagged && isTrivial(e.description, e.prompt)))) {
+        await update($, skipped, n => n + 1)
+        refusedThisRequest += 1
+        await report($, summary())
+        return { deny: denyTrivial(what) }
+      }
+      // 2. Over this request's budget.
+      if (settings.maxSubagentsPerTurn > 0 && thisRequest >= settings.maxSubagentsPerTurn) {
+        await update($, skipped, n => n + 1)
+        refusedThisRequest += 1
+        await report($, summary())
+        return { deny: denyBudget(settings.maxSubagentsPerTurn) }
+      }
+      thisRequest += 1
+
+      const guessed: Tier = tagged ?? guessTier(`${e.description}\n${e.prompt.slice(0, 600)}`)
+
+      if (!tagged && e.model) {
+        // Claude chose a model on purpose: keep it, but count it.
+        await record($, { tier: guessed, model: e.model, effort: e.effort ?? 'default', description: what })
+        return { input: e }
+      }
+      const route = settings.routes[guessed]
+      const model = MODELS.includes(route.model) ? (route.model as Model) : undefined
+      const effort = EFFORTS.includes(route.effort) ? (route.effort as Effort) : undefined
+
+      await record($, {
+        tier: guessed,
+        model: model ?? 'inherit',
+        effort: effort ?? 'default',
+        description: what,
+      })
+
+      const { model: _m, effort: _e, ...base } = e
+      return {
+        input: {
+          ...base,
+          description: what,
+          ...(model ? { model } : {}),
+          ...(effort ? { effort } : {}),
+        },
+      }
+    }
+
+    let decision: { deny: string } | { input: typeof e }
+    try {
+      decision = await decide()
+    } catch {
       return next(e)
     }
-    const { tier: tagged, trivial, rest } = readTag(e.description)
-    const what = rest || e.description
-
-    // 1. Not worth a subagent: tagged trivial, or plainly tiny work.
-    if (settings.trivialGuard && (trivial || (!tagged && isTrivial(e.description, e.prompt)))) {
-      await update($, skipped, n => n + 1)
-      refusedThisRequest += 1
-      await report($, summary())
-      return { deny: denyTrivial(what) }
-    }
-    // 2. Over this request's budget.
-    if (settings.maxSubagentsPerTurn > 0 && thisRequest >= settings.maxSubagentsPerTurn) {
-      await update($, skipped, n => n + 1)
-      refusedThisRequest += 1
-      await report($, summary())
-      return { deny: denyBudget(settings.maxSubagentsPerTurn) }
-    }
-    thisRequest += 1
-
-    if (!tagged && e.model) {
-      // Claude chose a model on purpose
-      usedThisRequest.push(e.model)
-      await report($, summary())
-      return next(e)
-    }
-    const tier = tagged ?? guessTier(`${e.description}\n${e.prompt.slice(0, 600)}`)
-    const route = settings.routes[tier]
-    const model = MODELS.includes(route.model) ? (route.model as Model) : undefined
-    const effort = EFFORTS.includes(route.effort) ? (route.effort as Effort) : undefined
-
-    const spawn: Spawn = {
-      tier,
-      model: model ?? 'inherit',
-      effort: effort ?? 'default',
-      description: what,
-    }
-    await update($, spawned, list => [...list, spawn].slice(-50))
-    usedThisRequest.push(`${tier}→${spawn.model}`)
-    await report($, summary())
-
-    const { model: _m, effort: _e, ...base } = e
-    return next({
-      ...base,
-      description: rest || e.description,
-      ...(model ? { model } : {}),
-      ...(effort ? { effort } : {}),
-    })
+    return 'deny' in decision ? decision : next(decision.input)
   })
 
   // The Subagent button, above the prompt.
@@ -173,6 +200,12 @@ export const register: Register = (on, options) => {
     const counts = { light: 0, standard: 0, heavy: 0 }
     for (const s of list) counts[s.tier] += 1
 
+    let hint = ''
+    if (active && settings.target === 'portable') hint = ' plans become paste-ready prompts for any AI'
+    else if (active && (lastText || list.length || kept))
+      hint = ` ${lastText ? `${lastText.replace(/^last request: /, 'last: ')} · ` : ''}session: ${list.length} routed (${counts.light}L/${counts.standard}S/${counts.heavy}H), ${kept} kept local`
+    else if (active) hint = ' trivial work stays local; bigger work goes to cheaper subagents'
+
     return (
       <Box>
         <Button
@@ -180,15 +213,7 @@ export const register: Register = (on, options) => {
           label={active ? 'Subagent: ON' : 'Subagent'}
           onPress={() => setOn($, !active)}
         />
-        <Text dimColor>
-          {active
-            ? settings.target === 'portable'
-              ? ' plans become paste-ready prompts for any AI'
-              : lastText || list.length || kept
-                ? ` ${lastText || 'session'} · session: ${list.length} routed (${counts.light} light, ${counts.standard} standard, ${counts.heavy} heavy), ${kept} kept local`
-                : ' trivial work stays local; bigger work goes to cheaper subagents'
-            : ''}
-        </Text>
+        <Text dimColor>{hint}</Text>
       </Box>
     )
   })

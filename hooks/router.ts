@@ -12,6 +12,8 @@ export type Settings = {
   maxSubagentsPerTurn: number
   /** Refuse Agent calls for work that is plainly trivial (do it directly instead). */
   trivialGuard: boolean
+  /** Whether a new session starts with Subagent mode on. */
+  startOn: boolean
 }
 
 export const TIERS: readonly Tier[] = ['light', 'standard', 'heavy']
@@ -53,10 +55,21 @@ export function readTag(text: string): { tier: Tier | null; trivial: boolean; re
   return { tier: tag as Tier, trivial: false, rest }
 }
 
+// Whole words only (with their usual endings), so "designated" is not
+// "design" and "README" or "ready" is not "read".
 const HEAVY =
-  /\b(architect|design|refactor|debug|root[- ]cause|security|vulnerab|migrat|concurren|race condition|algorithm|optimi[sz]|review|audit|investigat)/i
+  /\b(architect\w*|design|designs|designing|refactor\w*|debug\w*|root[- ]cause|security|vulnerab\w*|migrat\w*|concurren\w*|race conditions?|algorithms?|optimi[sz]\w*|review|reviews|reviewing|audit|audits|auditing|investigat\w*)\b/i
 const LIGHT =
-  /\b(find|search|list|grep|locate|look up|lookup|read|summari[sz]|rename|format|typo|count|collect|fetch|check whether|explore)/i
+  /\b(find|finding|search\w*|list|lists|listing|grep|locate|look ?up|read|reading|summari[sz]\w*|rename\w*|format|formatting|typos?|count|counting|collect\w*|fetch\w*|check whether|explor\w*)\b/i
+
+/**
+ * Agent types the mod never touches: their own definitions set what they need,
+ * and some stand in for a tool the session lacks (web-fetch reads pages when
+ * there is no WebFetch tool), so refusing them would leave the work undoable.
+ */
+export const PASS_THROUGH: readonly string[] = ['fork', 'web-fetch', 'claude-code-guide', 'statusline-setup']
+
+export const isPassThrough = (type: string | undefined) => !!type && PASS_THROUGH.includes(type)
 
 /** A fallback when Claude spawned a subagent without a tier tag. */
 export function guessTier(text: string): Tier {
@@ -119,6 +132,7 @@ export function settingsFrom(o: Record<string, unknown>): Settings {
     maxReportWords: Number.isFinite(words) && words >= 30 ? Math.round(words) : 200,
     maxSubagentsPerTurn: Number.isFinite(max) && max >= 0 ? Math.round(max) : 4,
     trivialGuard: !(o.trivialGuard === false || o.trivialGuard === 'off'),
+    startOn: o.startOn === true || o.startOn === 'on',
   }
 }
 
